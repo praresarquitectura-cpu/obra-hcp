@@ -987,6 +987,12 @@ input,select,textarea,button{font-family:var(--font)}
 
       <div class="card" style="margin-top:14px">
         <div class="fsc">Exclusiones y notas</div>
+        <div class="fg"><label class="fl">Vigencia del presupuesto</label>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            <div class="pw" style="max-width:140px"><input class="pi" type="number" id="mot-vigencia" value="30" min="1" max="365" oninput="updVigenciaInfo();buildLeyendasUI()"><span class="pu">días</span></div>
+            <span id="mot-vigencia-info" style="font-size:11px;color:var(--tx3)"></span>
+          </div>
+        </div>
         <div class="fg"><label class="fl">Exclusiones</label><textarea class="fita" id="mot-excl" placeholder="No incluye: estudio de suelos, mensuras, DPOSS, DPE, CAMUZZI, cartel de obra…"></textarea></div>
         <div class="fg" style="margin-bottom:0"><label class="fl">Nota adicional</label><textarea class="fita" id="mot-nota" style="min-height:44px" placeholder="Observaciones…"></textarea></div>
       </div>
@@ -3135,7 +3141,7 @@ function delCuota(id){if(cuotas.length<=1){toast('Debe haber al menos una cuota'
    100% editables desde la UI de selecci\u00f3n (checkboxes) en el Motor. */
 var LEYENDAS_HON=[
   {id:'vigencia',nm:'Vigencia del presupuesto',
-   texto:'Este presupuesto tiene una vigencia de {{vigencia_dias}} d\u00edas corridos a partir de su fecha de emisi\u00f3n ({{fecha}}). Transcurrido ese plazo, los valores deber\u00e1n ser revisados y podr\u00e1n sufrir modificaciones.',
+   texto:'Este presupuesto tiene una vigencia de {{vigencia_dias}} d\u00edas corridos a partir de su fecha de emisi\u00f3n ({{fecha}}), es decir hasta el {{vence}} inclusive. Transcurrido ese plazo, los valores deber\u00e1n ser revisados y podr\u00e1n sufrir modificaciones.',
    autoSuggestWhen:function(){return true;}},
   {id:'anticipo',nm:'Anticipo requerido',
    texto:'Para el inicio de las tareas se requiere un anticipo del {{anticipo}} del monto total de honorarios, seg\u00fan el detalle de la Planilla de Cuotas cuando corresponda.',
@@ -3174,6 +3180,28 @@ var LEYENDAS_HON=[
    texto:'La superficie de {{superficie}} utilizada como base de c\u00e1lculo de honorarios corresponde a los datos suministrados por el comitente y/o relevados en obra ({{obra}}); cualquier diferencia detectada podr\u00e1 dar lugar a un ajuste de honorarios.',
    autoSuggestWhen:function(){return true;}}
 ];
+/* Vigencia por presupuesto (dic-2026, pedido de Diego): antes era fija en 30 días. Ahora se carga en el
+   Motor (mot-vigencia), se guarda en hon.vigenciaDias y la usan la cláusula "Vigencia del presupuesto"
+   y la nota final del PDF. Presupuestos viejos sin el dato: el valor de configuración (30). */
+function honVigenciaDias(h){
+  var v=h&&h.vigenciaDias!=null?+h.vigenciaDias:NaN;
+  if(!h&&document.getElementById('mot-vigencia'))v=getN('mot-vigencia',30); // vista previa del Motor
+  if(!(v>0)){var cfg=HON_CONFIG.leyendas||{};v=cfg.vigenciaDias!=null?+cfg.vigenciaDias:30;}
+  return Math.round(v);
+}
+// Fecha de vencimiento: fecha de emisión (dd/mm/aaaa) + días de vigencia → 'dd/mm/aaaa'
+function honVence(fechaTxt,dias){
+  var m=String(fechaTxt||'').match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  var d=m?new Date(+m[3],+m[2]-1,+m[1],12):new Date();
+  d.setDate(d.getDate()+(+dias||0));
+  return d.toLocaleDateString('es-AR');
+}
+function updVigenciaInfo(){
+  var el=document.getElementById('mot-vigencia-info');if(!el)return;
+  var dias=Math.round(getN('mot-vigencia',30));
+  // Al guardar se toma la fecha de hoy como emisión, así que el vencimiento se calcula desde hoy.
+  el.textContent=dias>0?'Vence el '+honVence(new Date().toLocaleDateString('es-AR'),dias)+' (contando desde hoy, fecha de emisión al guardar)':'';
+}
 function honSustituirVars(txt,h){
   var cfg=HON_CONFIG.leyendas||{};
   var vars={
@@ -3181,7 +3209,8 @@ function honSustituirVars(txt,h){
     obra:(h&&(h.catDom||h.uso))||'',
     superficie:((h&&((h.m2||0)+(h.m2dec||0)+(h.m2sind||0)))||0)+' m\u00b2',
     fecha:(h&&h.fecha)||new Date().toLocaleDateString('es-AR'),
-    vigencia_dias:String(cfg.vigenciaDias!=null?cfg.vigenciaDias:30),
+    vigencia_dias:String(honVigenciaDias(h)),
+    vence:honVence((h&&h.fecha)||new Date().toLocaleDateString('es-AR'),honVigenciaDias(h)),
     anticipo:(h&&h.cuotas&&h.cuotas[0]?h.cuotas[0].pct+'%':(cfg.anticipoPct!=null?cfg.anticipoPct:40)+'%'),
     correcciones_incluidas:String(cfg.correccionesIncluidas!=null?cfg.correccionesIncluidas:2),
     plazo:(cfg.plazoEntregaDias!=null?cfg.plazoEntregaDias:15)+' d\u00edas h\u00e1biles',
@@ -3210,7 +3239,7 @@ function leyendasRestaurarSeleccion(ids){
   LEYENDAS_HON.forEach(function(l){LEYENDAS_SEL[l.id]=(ids||[]).indexOf(l.id)!==-1;});
 }
 
-function motorInit(){initS();populateCliSel();buildCatdfInputs();buildRoles();buildLeyendasUI();buildHonCfgInputs();honCfgCargar();fetchDolar();}
+function motorInit(){initS();populateCliSel();buildCatdfInputs();buildRoles();buildLeyendasUI();buildHonCfgInputs();honCfgCargar();fetchDolar();updVigenciaInfo();}
 function motorLimpiar(){
   ROLES.forEach(function(r){S[r.id]={on:false,open:false,tasks:{},subs:{},adj:{}};});
   cuotas=[{id:1,nm:'Anticipo',pct:40},{id:2,nm:'Aprobaci\u00f3n anteproyecto',pct:20},{id:3,nm:'Plano municipal',pct:20},{id:4,nm:'Estructura',pct:10},{id:5,nm:'Doc. ejecutiva',pct:10}];
@@ -3521,6 +3550,7 @@ function motorGuardar(draft){
   };
   // Comparativa con los colegios (dic-2026): se guarda una foto de los valores vigentes al guardar,
   // así el PDF de este presupuesto no cambia cuando se actualicen las planillas.
+  hon.vigenciaDias=Math.max(1,Math.round(getN('mot-vigencia',30)));
   hon.colCat=gs('mot-col-cat')||'auto';
   hon.mostrarComp=!!document.getElementById('mot-comp-pdf')?.checked;
   hon.compColegios=honCompColegios({m2:hon.m2,m2dec:hon.m2dec,m2sind:hon.m2sind,tipo:hon.tipo,uso:hon.uso,colCat:hon.colCat,cu:hon.cu,cat:hon.cat,tc:hon.tc,
@@ -3550,7 +3580,7 @@ if(typeof renderAgendaPlazos==='function')renderAgendaPlazos();
   // Restaurar datos en el formulario
   var sv=function(elId,v){var el=document.getElementById(elId);if(el&&v!==undefined&&v!==null)el.value=v;};
   sv('mot-uso',hon.uso);sv('mot-tipo',hon.tipo);sv('mot-m2',hon.m2);sv('mot-m2-dec',hon.m2dec||0);sv('mot-m2-sind',hon.m2sind||0);sv('mot-cu',hon.cu);
-  sv('mot-tc',hon.tc);sv('mot-desc-pct',hon.descPct||0);sv('mot-desc-dec-pct',hon.descDecPct||0);sv('mot-col-cat',hon.colCat||'auto');var _cp=document.getElementById('mot-comp-pdf');if(_cp)_cp.checked=hon.mostrarComp!==false;sv('mot-desc-sind-pct',hon.descSindPct||0);sv('mot-gast-pct',hon.gastPct||5);sv('mot-calc-usdm2',hon.calcUsdM2||9);
+  sv('mot-tc',hon.tc);sv('mot-desc-pct',hon.descPct||0);sv('mot-desc-dec-pct',hon.descDecPct||0);sv('mot-col-cat',hon.colCat||'auto');sv('mot-vigencia',honVigenciaDias(hon));updVigenciaInfo();var _cp=document.getElementById('mot-comp-pdf');if(_cp)_cp.checked=hon.mostrarComp!==false;sv('mot-desc-sind-pct',hon.descSindPct||0);sv('mot-gast-pct',hon.gastPct||5);sv('mot-calc-usdm2',hon.calcUsdM2||9);
   sv('mot-ipc',hon.ipc||0);sv('mot-ajuste-global',hon.ajusteGlobalPct||100);sv('mot-sec',hon.catSec);sv('mot-mzo',hon.catMzo);
   sv('mot-parc',hon.catParc);sv('mot-uf',hon.catUF);sv('mot-dom',hon.catDom);
   sv('mot-desc-trab',hon.descTrab);sv('mot-excl',hon.excl);sv('mot-nota',hon.nota);
@@ -4155,7 +4185,7 @@ function generarPDF(id){
   d+='<div style="margin:10pt 0 0;padding:7pt 10pt;background:#f8f8f8;border-left:3px solid #ccc;font-size:8pt;color:#666">';
   d+='Al momento de abonar se deber\u00e1 mantener la cotizaci\u00f3n del d\u00f3lar oficial BNA indicada. ';
   d+='Si al momento del pago el valor registra una variaci\u00f3n superior al 5%, el importe se ajustar\u00e1 tomando la cotizaci\u00f3n vigente. ';
-  d+='Propuesta v\u00e1lida por 30 d\u00edas desde la fecha de emisi\u00f3n.';
+  d+='Propuesta v\u00e1lida por '+honVigenciaDias(h)+' d\u00edas desde la fecha de emisi\u00f3n (hasta el '+honVence(h.fecha,honVigenciaDias(h))+').';
   d+='</div>';
 
   /* FIRMA + QR */
