@@ -778,7 +778,7 @@ input,select,textarea,button{font-family:var(--font)}
         <div class="fsc">Datos generales del encargo</div>
         <div class="g3">
           <div class="fg"><label class="fl">Cliente</label><select class="fis" id="mot-cli"><option value="">— seleccionar —</option></select></div>
-          <div class="fg"><label class="fl">Uso / Descripción</label><input class="fi" type="text" id="mot-uso" placeholder="Ej: Vivienda unifamiliar…"></div>
+          <div class="fg"><label class="fl">Uso / Descripción</label><input class="fi" type="text" id="mot-uso" placeholder="Ej: Vivienda unifamiliar…" oninput="recalc()"></div>
           <div class="fg"><label class="fl">Tipo de encargo</label>
             <select class="fis" id="mot-tipo" onchange="recalc()">
               <option value="nueva">Obra nueva</option><option value="amp">Ampliación</option><option value="ref">Refacción</option>
@@ -1011,7 +1011,17 @@ input,select,textarea,button{font-family:var(--font)}
         <div style="margin-top:12px;background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:12px">
           <div style="font-size:9px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--tx3);margin-bottom:6px">CPT-TDF · Encomienda</div>
           <div id="s-cpt" style="font-size:12px;color:var(--golt);font-weight:700"></div>
-          <div style="font-size:9px;color:var(--tx3);margin-top:3px">Vigente 11/04/2026 — 30/06/2026</div>
+          <div style="font-size:9px;color:var(--tx3);margin-top:3px">Vigente 05/10/2026 — 31/12/2026 (Res. C.D. 120/2026)</div>
+        </div>
+        <div style="margin-top:12px;background:var(--bg3);border:1px solid var(--br);border-radius:6px;padding:12px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+            <div style="font-size:9px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--tx3)">Comparativa con los colegios</div>
+            <select class="fis" id="mot-col-cat" onchange="recalc()" style="font-size:10px;padding:3px 6px;width:auto" title="Categoría para la tabla del CPT-TDF">
+              <option value="auto">Categoría: según el uso</option><option value="res">Residencial</option><option value="com">Comercial</option><option value="ind">Industrial</option>
+            </select>
+          </div>
+          <div id="s-colegios" style="font-size:11px;color:var(--tx3)">Activá un rol y cargá los m² para ver la comparativa.</div>
+          <label style="display:flex;align-items:center;gap:6px;margin-top:8px;font-size:11px;color:var(--tx2);cursor:pointer"><input type="checkbox" id="mot-comp-pdf" checked> Mostrar la comparativa en el PDF para el cliente</label>
         </div>
         <button class="btn btn-r" style="width:100%;margin-top:12px;justify-content:center" onclick="motorGuardar(false)">Guardar y exportar PDF</button>
         <button class="btn" style="width:100%;margin-top:6px;justify-content:center" onclick="motorGuardar(true)">Guardar borrador</button>
@@ -2687,8 +2697,126 @@ function selTarea(rid,tid,v){
 
 /* ── RECALC ───────────────────────────────────────────────────────────── */
 var dirProyTotalUSD=0,dirProyTotalAfterDisc=0,calcTotalUSD=0,calcTotalAfterDisc=0,cuotasBaseGlobal=0,dibujanteTotalNetoGlobal=0;
-var CPT_TAB=[[100,46000],[200,69000],[300,92000],[400,115000],[500,138000],[600,161000],[700,184000],[800,207000],[1000,253000],[Infinity,322000]];
-function cptVal(m2){for(var i=0;i<CPT_TAB.length;i++)if(m2<=CPT_TAB[i][0])return CPT_TAB[i][1];return 322000;}
+// Encomienda CPT-TDF "Ref. 1" (obra nueva, ampliación, empadronamiento, demolición, calculista, conforme a obra…).
+// Actualizada 14-dic-2026: vigente 05/10/2026 — 31/12/2026, Res. C.D. N° 120/2026 (cpttierradelfuego.org.ar/honorarios-y-aranceles):
+// $54.000 hasta 100 m² y +$27.000 por cada 100 m² hasta 2.000 m²; desde 2.000,01 m² $594.000.
+var CPT_TAB=(function(){var t=[];for(var s=100;s<=2000;s+=100)t.push([s,54000+27000*(s/100-1)]);t.push([Infinity,594000]);return t;})();
+function cptVal(m2){for(var i=0;i<CPT_TAB.length;i++)if(m2<=CPT_TAB[i][0])return CPT_TAB[i][1];return 594000;}
+
+/* ════════════════════════════════════════════════════════════════════════
+   COMPARATIVA CON LOS COLEGIOS (dic-2026, a pedido de Diego): muestra, por rol activo y según los m²
+   que usa cada rol, cuánto da el honorario sugerido por el Colegio de Arquitectos (CATDF) y por el
+   Colegio de Profesionales Técnicos (CPT-TDF, tabla MMO), al lado del honorario de este presupuesto.
+   Se ve en el Motor de Honorarios y, si está tildado, en el PDF debajo del cuadro de honorarios.
+   Valores en pesos copiados de las planillas oficiales; se convierten a USD con el TC del presupuesto.
+   ACTUALIZAR acá cuando salga una planilla nueva (las dos se publican mes a mes):
+   · CATDF: catdf.org.ar/honorarios.html → "Descargar planilla vigente" (diciembre 2026).
+   · CPT-TDF: cpttierradelfuego.org.ar/honorarios-y-aranceles → "Honorarios MMO" (30/11/2026, UVI 1.618,80).
+   ════════════════════════════════════════════════════════════════════════ */
+var COLEGIOS_REF={
+  catdf:{nm:'CATDF · Colegio de Arquitectos',vig:'dic. 2026',
+    costoMin:1316000,costoMax:1974000, // costo de obra $/m² que usa la planilla (USD 800-1.200 al BNA)
+    minimo:329000,                     // tarea nº16: honorario profesional mínimo
+    ddjj:[164500,329000],              // tarea nº22: DD.JJ. / Informe técnico (por tarea)
+    pct:{ // % del costo de obra (mín.-máx.) por tarea de la planilla
+      proySinEstr:[0.021,0.035], // nº2 Proyecto sin estructura (A-B-C1-C2)
+      estr:[0.009,0.015],        // D Estructura, memoria y cálculo
+      dirObra:[0.02,0.05],       // nº3 Dirección de obra
+      admin:[0.02,0.05],         // nº4 Administración de obra
+      rt:[0.02,0.08],            // nº5 Representación técnica
+      conforme:[0.008,0.01],     // nº6 Conforme a obra
+      relev:[0.01,0.015]}},      // nº7 Relevamiento técnico / Empadronamiento (sin permiso)
+  cpt:{nm:'CPT-TDF · Colegio de Técnicos (MMO)',vig:'30/11/2026',
+    // $/m², columnas [residencial, comercial, industrial]
+    proy:[69857.86,80336.54,90815.22],     // A. Obra nueva — subtotal Proyecto (arq.+estructura+instalaciones)
+    proyEstr:[13971.57,16067.31,18163.04], // A.2 Estructura — Proyecto
+    dir:[55886.28,64269.22,72652.16],      // A. Obra nueva — subtotal Dirección
+    refAmp:[46106.18,44010.45],            // D. Refacción y/o ampliación: [sup. > existente, sup. < existente]
+    relev:25148.83,                        // E.1 Relevamiento — Arquitectura (empadronamiento)
+    informeViv:419147.10,                  // F.1 Informe técnico vivienda (por tarea)
+    rt:0.045}                              // G.1 Representación técnica: 4,5% del monto de obra
+};
+var COL_CAT_NM=['Residencial','Comercial','Industrial'];
+// Categoría para la tabla del CPT: la elegida en el Motor, o "auto" según el texto del Uso.
+function honColCat(sel,uso){
+  if(sel==='res')return 0;if(sel==='com')return 1;if(sel==='ind')return 2;
+  var u=(uso||'').toLowerCase();
+  if(/industr|galp[oó]n|f[aá]brica|dep[oó]sito|nave/.test(u))return 2;
+  if(/comerc|local|oficina|negocio|hotel|restaur|consultorio|hostel/.test(u))return 1;
+  return 0;
+}
+/* p = {m2,m2dec,m2sind,tipo,uso,colCat,cu,cat,tc,roles:[{rid,nm,neto}]} → {cat,rows,tot}
+   Cada fila: rol, base de m², honorario de este presupuesto (USD) y referencias en ARS y USD. */
+function honCompColegios(p){
+  var C=COLEGIOS_REF.catdf,T=COLEGIOS_REF.cpt,ci=honColCat(p.colCat,p.uso),tc=p.tc||1;
+  var m2=+p.m2||0,mdec=+p.m2dec||0,msind=+p.m2sind||0,mtot=m2+mdec+msind;
+  var costoPres=(+p.cu||0)*(+p.cat||1)*tc; // costo de obra $/m² de ESTE presupuesto (para el 4,5% del CPT)
+  function cat(k,m){var r=C.pct[k];return [Math.max(C.minimo,m*C.costoMin*r[0]),Math.max(C.minimo,m*C.costoMax*r[1])];}
+  var esRefAmp=['amp','ref','mod'].indexOf(p.tipo)>=0;
+  var rows=[];
+  (p.roles||[]).forEach(function(r){
+    var row={rid:r.rid,nm:r.nm,neto:r.neto||0,base:'',catdf:null,cpt:null,nCat:'',nCpt:''};
+    switch(r.rid){
+      case 'dir_proy':
+        if(!m2)return;row.base=m2+' m² nueva';row.catdf=cat('proySinEstr',m2);row.nCat='Proyecto sin estructura';
+        if(esRefAmp){var ix=m2>=(mdec+msind)?0:1;row.cpt=m2*T.refAmp[ix];row.nCpt='Refacción/ampliación'+(ix?' (sup. < exist.)':' (sup. > exist.)');}
+        else{row.cpt=m2*(T.proy[ci]-T.proyEstr[ci]);row.nCpt='Proyecto sin estructura';}
+        break;
+      case 'calc':
+        if(!mtot)return;row.base=mtot+' m² total';row.catdf=cat('estr',mtot);row.nCat='Estructura, memoria y cálculo';
+        row.cpt=mtot*T.proyEstr[ci];row.nCpt='Estructura (proyecto)';break;
+      case 'dir_obra':
+        if(!m2)return;row.base=m2+' m² nueva';row.catdf=cat('dirObra',m2);row.nCat='Dirección de obra';
+        row.cpt=m2*T.dir[ci];row.nCpt='Dirección';break;
+      case 'admin_obra':
+        if(!m2)return;row.base=m2+' m² nueva';row.catdf=cat('admin',m2);row.nCat='Administración de obra';row.nCpt='sin valor publicado';break;
+      case 'const_rt':
+        if(!m2)return;row.base=m2+' m² nueva';row.catdf=cat('rt',m2);row.nCat='Representación técnica';
+        if(costoPres>0){row.cpt=m2*costoPres*T.rt;row.nCpt='4,5% del monto de obra';}break;
+      case 'inf':
+        if(!msind)return;row.base=msind+' m² sin declarar';
+        var rv=cat('relev',msind);row.catdf=[rv[0]+C.ddjj[0],rv[1]+C.ddjj[1]];row.nCat='Relevamiento + DD.JJ./informe';
+        row.cpt=msind*T.relev+T.informeViv;row.nCpt='Relevamiento + informe técnico';break;
+      case 'conf_obra_cli':
+        if(!mtot)return;row.base=mtot+' m² total';row.catdf=cat('conforme',mtot);row.nCat='Conforme a obra';
+        row.cpt=mtot*T.relev;row.nCpt='Relevamiento (empadronamiento)';break;
+      default:return; // Dibujante y otros: ningún colegio publica valor
+    }
+    rows.push(row);
+  });
+  var tot={neto:0,catdf:[0,0],cpt:0,cptParcial:false};
+  rows.forEach(function(r){tot.neto+=r.neto;if(r.catdf){tot.catdf[0]+=r.catdf[0];tot.catdf[1]+=r.catdf[1];}if(r.cpt!=null)tot.cpt+=r.cpt;else tot.cptParcial=true;});
+  return {cat:ci,catNm:COL_CAT_NM[ci],tc:tc,rows:rows,tot:tot,vigCatdf:C.vig,vigCpt:T.vig};
+}
+// Tabla HTML de la comparativa. modo 'pdf' (fondo blanco) o 'app' (tema oscuro del Motor).
+function honCompColegiosHTML(c,modo){
+  if(!c||!c.rows||!c.rows.length)return '';
+  var pdf=modo==='pdf',tc=c.tc||1;
+  var u=function(ars){return 'USD '+Math.round(ars/tc).toLocaleString('es-AR');};
+  var rg=function(a){return a?u(a[0])+' – '+Math.round(a[1]/tc).toLocaleString('es-AR'):'—';};
+  var mut=pdf?'#777':'var(--tx3)',bd=pdf?'#e5e5e5':'var(--br)',acc=pdf?'#1a1a1a':'var(--bt)';
+  var th='padding:4pt 6pt;text-align:left;font-size:'+(pdf?'8pt':'9px')+';text-transform:uppercase;letter-spacing:.5px;color:'+mut+';border-bottom:1px solid '+bd;
+  var td='padding:4pt 6pt;vertical-align:top;border-bottom:1px solid '+bd+';font-size:'+(pdf?'9pt':'11px');
+  var sm='display:block;font-size:'+(pdf?'7.5pt':'9px')+';color:'+mut;
+  var h='<table style="width:100%;border-collapse:collapse"><tr><th style="'+th+'">Rol</th><th style="'+th+';text-align:right">Este presupuesto</th><th style="'+th+';text-align:right">Arquitectos (CATDF)<br>mín. – máx.</th><th style="'+th+';text-align:right">Técnicos (CPT-TDF)</th></tr>';
+  c.rows.forEach(function(r){
+    h+='<tr><td style="'+td+'"><b>'+r.nm+'</b><span style="'+sm+'">'+r.base+'</span></td>'
+      +'<td style="'+td+';text-align:right;color:'+acc+';font-weight:700">USD '+Math.round(r.neto).toLocaleString('es-AR')+'</td>'
+      +'<td style="'+td+';text-align:right">'+rg(r.catdf)+'<span style="'+sm+'">'+r.nCat+'</span></td>'
+      +'<td style="'+td+';text-align:right">'+(r.cpt!=null?u(r.cpt):'—')+'<span style="'+sm+'">'+r.nCpt+'</span></td></tr>';
+  });
+  if(c.rows.length>1){
+    h+='<tr><td style="'+td+'"><b>TOTAL</b></td><td style="'+td+';text-align:right;color:'+acc+';font-weight:700">USD '+Math.round(c.tot.neto).toLocaleString('es-AR')+'</td>'
+      +'<td style="'+td+';text-align:right;font-weight:700">'+rg(c.tot.catdf)+'</td>'
+      +'<td style="'+td+';text-align:right;font-weight:700">'+u(c.tot.cpt)+(c.tot.cptParcial?'<span style="'+sm+'">sin los roles sin valor publicado</span>':'')+'</td></tr>';
+  }
+  h+='</table><div style="font-size:'+(pdf?'7.5pt':'9px')+';color:'+mut+';margin-top:5pt;line-height:1.4">'
+    +'Valores de referencia de los colegios profesionales de Tierra del Fuego, convertidos a USD al tipo de cambio de este presupuesto ($'+Math.round(tc).toLocaleString('es-AR')+'). '
+    +'CATDF: honorarios sugeridos '+c.vigCatdf+', % sobre un costo de obra de $1.316.000 a $1.974.000/m², con honorario mínimo de $329.000. '
+    +'CPT-TDF: tabla de honorarios mínimos de referencia MMO al '+c.vigCpt+', categoría '+c.catNm.toLowerCase()+'. '
+    +'Este presupuesto muestra el honorario neto de cada rol, sin gastos ni ajustes. Son referencias orientativas: el alcance de cada tarea puede no coincidir exactamente.</div>';
+  return h;
+}
 function getN(id,def){var el=document.getElementById(id);if(!el)return def;var v=parseFloat(el.value);return isNaN(v)?def:v;}
 /* Superficie existente (dic-2026, a pedido de Diego): qué fracción del monto de una subtarea sale de
    la sup. existente DECLARADA y cuál de la SIN DECLARAR, según la base de m² que usa esa subtarea.
@@ -2733,7 +2861,7 @@ function recalc(){
   var cptEl=document.getElementById('s-cpt');
   if(cptEl){var av=cptVal(m2);cptEl.textContent=m2+' m²: $'+av.toLocaleString('es-AR')+' ≈ USD '+Math.round(av/tc).toLocaleString();}
 
-  var totalDesc=0,totalNoDesc=0,sumRows=[];
+  var totalDesc=0,totalNoDesc=0,sumRows=[],compRoles=[];
   dirProyTotalUSD=0;
 
   ROLES.forEach(function(role){
@@ -2892,6 +3020,7 @@ function recalc(){
     if(rsNeto>0){
       if(role.descuentable)totalDesc+=rsNeto;else totalNoDesc+=rsNeto;
       sumRows.push({nm:role.nm,usd:rsNeto,descuentable:role.descuentable||descAplicaBadge||descExRol>0});
+      compRoles.push({rid:role.id,nm:role.nm,neto:rsNetoR});
     }
     if(role.id==='dir_proy')dirProyTotalUSD=rs;
     if(role.id==='calc')calcTotalUSD=rs;
@@ -2944,6 +3073,13 @@ function recalc(){
   var tipo=document.getElementById('mot-tipo')?.value||'nueva';
   var tl={nueva:'Obra nueva',amp:'Ampliación',ref:'Refacción',mod:'Modificación',conf:'Conforme a obra',emp:'Empadronamiento',empref:'Empadron. refacciones',calc:'Cálculo estructura',inf:'Informe técnico',imp:'Impacto ambiental',antep_bas:'Anteproyecto básico',antep_com:'Anteproyecto comercial'};
   set('sum-info',(tl[tipo]||'Obra')+' · '+m2+' m² · USD '+cu+'/m² · cat ×'+cat+' · TC $'+tc.toLocaleString('es-AR'));
+  // Comparativa con los colegios (CATDF / CPT-TDF) — dic-2026
+  var colEl=document.getElementById('s-colegios');
+  if(colEl){
+    var comp=honCompColegios({m2:m2,m2dec:m2dec,m2sind:m2sind,tipo:tipo,uso:document.getElementById('mot-uso')?.value||'',
+      colCat:document.getElementById('mot-col-cat')?.value||'auto',cu:cu,cat:cat,tc:tc,roles:compRoles});
+    colEl.innerHTML=comp.rows.length?honCompColegiosHTML(comp,'app'):'Activá un rol con valor publicado por los colegios y cargá los m² para ver la comparativa.';
+  }
 
   var dirOn=S['dir_proy']?.on;
   var formaPagoVal=document.getElementById('mot-forma-pago')?.value||'contado';
@@ -3322,7 +3458,7 @@ function motorGuardar(draft){
     if(descExRol>0&&!role.descuentable){descSindRol=rs-descAmtRol-descDecRol-rsNeto;if(descSindRol<0){descDecRol+=descSindRol;descSindRol=0;}}
     var detEntry={rol:role.nm,catdf:esCalc?null:role.catdf,descuentable:role.descuentable,descAplicada:descAplicada,items:items,total:rsNeto,tipoCalculo:role.tipoCalculo,bruto:rs,descAmtRol:descAmtRol,
       descDecRol:descDecRol,descSindRol:descSindRol,brutoDecRol:Math.round(rsDec),brutoSindRol:Math.round(rsSind),
-      netoRolDisp:rs-descAmtRol-descDecRol-descSindRol};
+      netoRolDisp:rs-descAmtRol-descDecRol-descSindRol,rid:role.id};
     if(esCalc){detEntry.usdm2=calcUsdM2;detEntry.m2calc=m2total;}
     if(esConfObra){var _coCfg=coTarifaCfg();detEntry.tramiteNm=_coCfg.tramiteNm;detEntry.honorarioMinimo=_coCfg.honorarioMinimo;detEntry.m2calc=m2total;}
     detalle.push(detEntry);
@@ -3363,6 +3499,12 @@ function motorGuardar(draft){
     pagos:[],
     fecha:new Date().toLocaleDateString('es-AR')
   };
+  // Comparativa con los colegios (dic-2026): se guarda una foto de los valores vigentes al guardar,
+  // así el PDF de este presupuesto no cambia cuando se actualicen las planillas.
+  hon.colCat=gs('mot-col-cat')||'auto';
+  hon.mostrarComp=!!document.getElementById('mot-comp-pdf')?.checked;
+  hon.compColegios=honCompColegios({m2:hon.m2,m2dec:hon.m2dec,m2sind:hon.m2sind,tipo:hon.tipo,uso:hon.uso,colCat:hon.colCat,cu:hon.cu,cat:hon.cat,tc:hon.tc,
+    roles:detalle.map(function(r){return {rid:r.rid,nm:r.rol,neto:r.netoRolDisp!=null?r.netoRolDisp:r.total};})});
   if(editandoId){
     var idx=HON_DATA.findIndex(function(h){return h.id===editandoId;});
     if(idx>=0)HON_DATA[idx]=hon;else HON_DATA.unshift(hon);
@@ -3387,7 +3529,7 @@ if(typeof renderAgendaPlazos==='function')renderAgendaPlazos();
   // Restaurar datos en el formulario
   var sv=function(elId,v){var el=document.getElementById(elId);if(el&&v!==undefined&&v!==null)el.value=v;};
   sv('mot-uso',hon.uso);sv('mot-tipo',hon.tipo);sv('mot-m2',hon.m2);sv('mot-m2-dec',hon.m2dec||0);sv('mot-m2-sind',hon.m2sind||0);sv('mot-cu',hon.cu);
-  sv('mot-tc',hon.tc);sv('mot-desc-pct',hon.descPct||0);sv('mot-desc-dec-pct',hon.descDecPct||0);sv('mot-desc-sind-pct',hon.descSindPct||0);sv('mot-gast-pct',hon.gastPct||5);sv('mot-calc-usdm2',hon.calcUsdM2||9);
+  sv('mot-tc',hon.tc);sv('mot-desc-pct',hon.descPct||0);sv('mot-desc-dec-pct',hon.descDecPct||0);sv('mot-col-cat',hon.colCat||'auto');var _cp=document.getElementById('mot-comp-pdf');if(_cp)_cp.checked=hon.mostrarComp!==false;sv('mot-desc-sind-pct',hon.descSindPct||0);sv('mot-gast-pct',hon.gastPct||5);sv('mot-calc-usdm2',hon.calcUsdM2||9);
   sv('mot-ipc',hon.ipc||0);sv('mot-ajuste-global',hon.ajusteGlobalPct||100);sv('mot-sec',hon.catSec);sv('mot-mzo',hon.catMzo);
   sv('mot-parc',hon.catParc);sv('mot-uf',hon.catUF);sv('mot-dom',hon.catDom);
   sv('mot-desc-trab',hon.descTrab);sv('mot-excl',hon.excl);sv('mot-nota',hon.nota);
@@ -3921,6 +4063,21 @@ function generarPDF(id){
   d+='<div class="tot-ars">Equivalente a ARS $'+Math.round(tots.total*h.tc).toLocaleString('es-AR')+' al tipo de cambio BNA oficial venta $'+N(h.tc)+' vigente al '+h.fecha+'</div>';
   d+='</div>';
   d+='</div>';
+
+  /* COMPARATIVA CON LOS COLEGIOS (dic-2026) — debajo del cuadro de honorarios, para que el cliente compare.
+     Presupuestos guardados antes de esta función: se calcula con los valores vigentes. */
+  if(h.mostrarComp!==false){
+    var compPdf=h.compColegios;
+    if(!compPdf&&h.detalle){
+      compPdf=honCompColegios({m2:h.m2,m2dec:h.m2dec,m2sind:h.m2sind,tipo:h.tipo,uso:h.uso,colCat:h.colCat||'auto',cu:h.cu,cat:h.cat,tc:h.tc,
+        roles:h.detalle.map(function(r){var ro=ROLES.find(function(x){return x.nm===r.rol;});return {rid:r.rid||(ro&&ro.id),nm:r.rol,neto:r.netoRolDisp!=null?r.netoRolDisp:r.total};})});
+    }
+    var compHtml=honCompColegiosHTML(compPdf,'pdf');
+    if(compHtml){
+      d+='<div class="sec" style="page-break-inside:avoid"><div class="sec-head">Comparativa con los honorarios de los Colegios Profesionales</div>';
+      d+='<div style="padding:7pt 8pt">'+compHtml+'</div></div>';
+    }
+  }
 
   /* SECTION E — PLANILLA DE CUOTAS */
   if(h.cuotas&&h.cuotas.length&&tots.cuotasBase>0&&h.formaPago!=='contado'){
