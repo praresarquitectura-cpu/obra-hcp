@@ -824,6 +824,14 @@ input,select,textarea,button{font-family:var(--font)}
             <div class="pw"><input class="pi" type="number" id="mot-desc-pct" value="0" min="0" max="50" oninput="recalc()"><span class="pu">%</span></div>
             <div style="font-size:9px;color:var(--tx3);margin-top:3px">Dir. Proyecto · Calculista</div>
           </div>
+          <div class="fg"><label class="fl">Descuento sup. existente declarada</label>
+            <div class="pw"><input class="pi" type="number" id="mot-desc-dec-pct" value="0" min="0" max="50" oninput="recalc()"><span class="pu">%</span></div>
+            <div style="font-size:9px;color:var(--tx3);margin-top:3px">Sobre la parte del honorario que sale de los m² declarados, en todos los roles</div>
+          </div>
+          <div class="fg"><label class="fl">Descuento sup. existente sin declarar</label>
+            <div class="pw"><input class="pi" type="number" id="mot-desc-sind-pct" value="0" min="0" max="50" oninput="recalc()"><span class="pu">%</span></div>
+            <div style="font-size:9px;color:var(--tx3);margin-top:3px">Sobre la parte del honorario que sale de los m² sin declarar, en todos los roles</div>
+          </div>
           <div class="fg"><label class="fl">Gastos y gestiones</label>
             <div class="pw"><input class="pi" type="number" id="mot-gast-pct" value="5" step="0.5" min="0" oninput="recalc()"><span class="pu">%</span></div>
             <div style="font-size:9px;color:var(--tx3);margin-top:3px">S/bruto Dir. Proyecto + Calculista</div>
@@ -991,6 +999,7 @@ input,select,textarea,button{font-family:var(--font)}
         <div class="totbox">
           <div class="trow"><span class="tl">Subtotal honorarios</span><span class="tv" id="s-bruto">USD 0</span></div>
           <div class="trow" id="row-desc" style="display:none"><span class="tl" id="s-desc-lbl" style="color:var(--rt)">Descuento</span><span class="tv" id="s-desc" style="color:var(--rt)">—</span></div>
+          <div class="trow" id="row-descex" style="display:none"><span class="tl" style="color:var(--rt)">Desc. sup. existente s/Proy.+Calc.</span><span class="tv" id="s-descex" style="color:var(--rt)">—</span></div>
           <div class="trow" id="row-subnd" style="display:none"><span class="tl" style="color:var(--golt)">Honorarios fijos</span><span class="tv" id="s-subnd" style="color:var(--golt)">USD 0</span></div>
           <div class="trow" id="row-neto" style="display:none;border-top:1px solid var(--br);padding-top:6px;margin-top:4px"><span class="tl" style="font-weight:600;color:var(--tx)">Subtotal neto</span><span class="tv" id="s-neto" style="color:var(--tx)">USD 0</span></div>
           <div class="trow"><span class="tl" id="s-gast-lbl">Gastos</span><span class="tv" id="s-gast">USD 0</span></div>
@@ -2681,6 +2690,25 @@ var dirProyTotalUSD=0,dirProyTotalAfterDisc=0,calcTotalUSD=0,calcTotalAfterDisc=
 var CPT_TAB=[[100,46000],[200,69000],[300,92000],[400,115000],[500,138000],[600,161000],[700,184000],[800,207000],[1000,253000],[Infinity,322000]];
 function cptVal(m2){for(var i=0;i<CPT_TAB.length;i++)if(m2<=CPT_TAB[i][0])return CPT_TAB[i][1];return 322000;}
 function getN(id,def){var el=document.getElementById(id);if(!el)return def;var v=parseFloat(el.value);return isNaN(v)?def:v;}
+/* Superficie existente (dic-2026, a pedido de Diego): qué fracción del monto de una subtarea sale de
+   la sup. existente DECLARADA y cuál de la SIN DECLARAR, según la base de m² que usa esa subtarea.
+   Devuelve [fracDeclarada, fracSinDeclarar]. Sirve para aplicar los descuentos propios de cada
+   superficie (mot-desc-dec-pct / mot-desc-sind-pct) y para sumar esa parte a la Planilla de Cuotas.
+   · Base TOTAL (nueva + existente): Calculista, Conforme a Obra, ítems esM2 → prorrateo por m².
+   · Base EXISTENTE (Demolición, ítems esM2Existente) → prorrateo declarada / sin declarar.
+   · Informante Técnico → 100% sin declarar (su base es solo la sup. sin declarar).
+   · Base NUEVA (resto) → nada sale de lo existente. */
+function honSupShares(roleId,it,m2,m2dec,m2sind){
+  var tot=m2+m2dec+m2sind,ex=m2dec+m2sind;
+  var porTotal=tot>0?[m2dec/tot,m2sind/tot]:[0,0];
+  var porExist=ex>0?[m2dec/ex,m2sind/ex]:[0,0];
+  if(it.esM2Existente||it.baseSup==='existente')return porExist;
+  if(it.esM2)return porTotal;
+  if(it.esM2Nueva||it.id==='guia_aviso')return [0,0];
+  if(roleId==='calc'||roleId==='conf_obra_cli')return porTotal;
+  if(roleId==='inf')return [0,1];
+  return [0,0];
+}
 
 function recalc(){
   var m2=getN('mot-m2',0),m2dec=getN('mot-m2-dec',0),m2sind=getN('mot-m2-sind',0);
@@ -2689,6 +2717,8 @@ function recalc(){
   var cu=getN('mot-cu',1200),cat=parseFloat(document.getElementById('mot-cat')?.value)||1.0;
   var calcUsdM2=getN('mot-calc-usdm2',9);
   var tc=getN('mot-tc',TC),desc=getN('mot-desc-pct',0)/100,gast=getN('mot-gast-pct',5)/100,ipc=getN('mot-ipc',0)/100;
+  var dDec=getN('mot-desc-dec-pct',0)/100,dSind=getN('mot-desc-sind-pct',0)/100;
+  var descExDC=0,cuotasExtra=0;
   TC=tc;
   var vObraNueva=m2*cu*cat;       // SOLO superficie nueva — base para Dir.Proyecto/Obra/Administración/Constructor-RT
   var vObraInf=m2sind*cu*cat;     // superficie EXISTENTE SIN DECLARAR — base para Informe Técnico (empadronamiento)
@@ -2751,6 +2781,7 @@ function recalc(){
     // siempre vale 0, porque su monto sale de cantidad×precio y no de un % fijo — mostrar "0%" es
     // el bug que reportó).
     var renderItems=[];
+    var rsDec=0,rsSind=0; // parte del bruto del rol que sale de sup. existente declarada / sin declarar
     role.tareas.forEach(function(t){t.grupos.forEach(function(g){g.items.forEach(function(it){
       var on=st.subs[it.id];
       var usd=0;
@@ -2785,6 +2816,7 @@ function recalc(){
         // el usuario puede encarecer/abaratar cualquier subtarea (o todo el presupuesto) sin alterar
         // la lógica de cálculo de base. 100%×100% = sin cambios (comportamiento idéntico al de siempre).
         usd=usd*itemAdjFactor(role.id,it.id);
+        var shX=honSupShares(role.id,it,m2,m2dec,m2sind);rsDec+=usd*shX[0];rsSind+=usd*shX[1];
       }
       rs+=usd;
       var ue=document.getElementById('usd-'+it.id),ae=document.getElementById('ars-'+it.id),bk=document.getElementById('brk-'+it.id);
@@ -2807,15 +2839,30 @@ function recalc(){
        directamente sobre el bruto del rol, SIN sumarlo al bucket totalDesc (Dir.Proyecto+Calculista) —
        así no altera Gastos y gestiones ni la Planilla de Cuotas, que siguen siendo exclusivamente
        de Dir.Proyecto+Calculista, sin cambios. */
-    var rsNeto = esDibujante ? rs*(1-desc) : rs;
+    // Descuentos por superficie existente (dic-2026): se calculan sobre el bruto de la parte del rol
+    // que sale de cada superficie y se suman al descuento proyecto (ambos sobre bruto). En roles
+    // Proy.+Calc. el bruto sigue entrando entero a totalDesc (base de Gastos) y el descuento por
+    // existente se resta aparte (descExDC); en el resto de los roles se resta directo del neto del rol.
+    // Montos redondeados por rol (así las líneas del detalle/PDF cierran exacto, sin "Ajuste IPC" de $1).
+    var descExRol=Math.round(rsDec*dDec)+Math.round(rsSind*dSind);
+    var rsNeto = esDibujante ? rs*(1-desc)-descExRol : role.descuentable ? rs : rs-descExRol;
+    if(descExRol>0&&!role.descuentable)rsNeto=Math.round(rsNeto);
+    if(role.descuentable)descExDC+=descExRol;
+    // Financiación sobre sup. existente: la parte de los roles que NO están en la Planilla de Cuotas
+    // (Informante Técnico, Conforme a Obra, etc.) que sale de la sup. existente, neta de su descuento.
+    if(!role.descuentable&&!esDibujante)cuotasExtra+=(rsDec+rsSind)-descExRol;
+    if(descExRol>0&&!descAplicaBadge&&dtagEl){dtagEl.textContent='CON DESCUENTO';dtagEl.style.background='rgba(248,113,113,.12)';dtagEl.style.color='var(--rt)';}
     // Desglose visual "monto real (bruto) / descuento / neto" — a pedido de Diego (20-ago-2026), para
     // que el descuento del proyecto quede visible en CADA rol al que se le aplica, no solo en el
     // resumen agregado de abajo. Es puramente informativo: NO toca rs/rsNeto/totalDesc, que siguen
     // siendo la base real de Gastos y gestiones / Planilla de Cuotas, sin cambios.
     var rsBrutoR=Math.round(rs),rsNetoR,rsDescAmtR;
-    if(esDibujante){rsNetoR=Math.round(rsNeto);rsDescAmtR=rsBrutoR-rsNetoR;}
-    else if(descAplicaBadge&&desc>0){rsDescAmtR=Math.round(rs*desc);rsNetoR=rsBrutoR-rsDescAmtR;}
-    else{rsDescAmtR=0;rsNetoR=rsBrutoR;}
+    if(esDibujante){rsDescAmtR=rsBrutoR-Math.round(rs*(1-desc));}
+    else if(descAplicaBadge&&desc>0){rsDescAmtR=Math.round(rs*desc);}
+    else{rsDescAmtR=0;}
+    var rsDecR=Math.round(rsDec*dDec),rsSindR=Math.round(rsSind*dSind);
+    if(descExRol>0&&!role.descuentable){rsNetoR=rsNeto;rsSindR=rsBrutoR-rsDescAmtR-rsDecR-rsNetoR;if(rsSindR<0){rsDecR+=rsSindR;rsSindR=0;}}
+    else rsNetoR=rsBrutoR-rsDescAmtR-rsDecR-rsSindR;
     // Acá SÍ ya se conoce el monto real (bruto) de Dibujante — se completa la frase que quedó
     // pendiente en el bloque de arriba, dejando explícito que el % de cada subtarea es SIEMPRE
     // sobre este monto (bruto, ANTES de descuento) — es la misma base que usan los ítems de la tabla
@@ -2823,8 +2870,12 @@ function recalc(){
     if(fb&&esDibujante&&rsBrutoR>0){
       fb.innerHTML+='<div style="margin-top:6px;font-size:11px;color:var(--tx2)">Monto real (bruto) del rol: <b style="color:var(--bt)">USD '+rsBrutoR.toLocaleString()+'</b>. Cada subtarea = USD '+rsBrutoR.toLocaleString()+' × % de incidencia (% calculado sobre este monto real).</div>';
     }
-    if(fb&&rsDescAmtR>0){
-      fb.innerHTML+='<div style="margin-top:6px;font-size:11px;color:var(--tx2)">Monto real (bruto): <b>USD '+rsBrutoR.toLocaleString()+'</b> &nbsp;·&nbsp; Descuento ('+(desc*100).toFixed(0)+'%): <b style="color:var(--rt)">− USD '+rsDescAmtR.toLocaleString()+'</b> &nbsp;·&nbsp; Neto: <b style="color:var(--bt)">USD '+rsNetoR.toLocaleString()+'</b></div>';
+    if(fb&&(rsDescAmtR>0||rsDecR>0||rsSindR>0)){
+      fb.innerHTML+='<div style="margin-top:6px;font-size:11px;color:var(--tx2)">Monto real (bruto): <b>USD '+rsBrutoR.toLocaleString()+'</b>'
+        +(rsDescAmtR>0?' &nbsp;·&nbsp; Descuento ('+(desc*100).toFixed(0)+'%): <b style="color:var(--rt)">− USD '+rsDescAmtR.toLocaleString()+'</b>':'')
+        +(rsDecR>0?' &nbsp;·&nbsp; Desc. sup. declarada ('+(dDec*100).toFixed(0)+'% s/USD '+Math.round(rsDec).toLocaleString()+'): <b style="color:var(--rt)">− USD '+rsDecR.toLocaleString()+'</b>':'')
+        +(rsSindR>0?' &nbsp;·&nbsp; Desc. sup. sin declarar ('+(dSind*100).toFixed(0)+'% s/USD '+Math.round(rsSind).toLocaleString()+'): <b style="color:var(--rt)">− USD '+rsSindR.toLocaleString()+'</b>':'')
+        +' &nbsp;·&nbsp; Neto: <b style="color:var(--bt)">USD '+rsNetoR.toLocaleString()+'</b></div>';
     }
     // Traducción a USD/m² — a pedido de Diego (24-ago-2026): que CUALQUIER presupuesto se pueda leer
     // como "sale de tanto por m²", sin importar si el rol se calcula por % CATDF, USD/m² directo,
@@ -2840,7 +2891,7 @@ function recalc(){
     if(rcSub){var catTxt=esCalc?('USD '+calcUsdM2+'/m²'):esConfObra?'Tarifa por trámite × sup.':esDibujante?'Render por ítem (u/m²)':((role.catdf*100).toFixed(1)+'% s/obra');var sub=document.getElementById('rbody-'+role.id)?.previousElementSibling?.querySelector('.rc-sub');if(sub)sub.textContent=catTxt;}
     if(rsNeto>0){
       if(role.descuentable)totalDesc+=rsNeto;else totalNoDesc+=rsNeto;
-      sumRows.push({nm:role.nm,usd:rsNeto,descuentable:role.descuentable||descAplicaBadge});
+      sumRows.push({nm:role.nm,usd:rsNeto,descuentable:role.descuentable||descAplicaBadge||descExRol>0});
     }
     if(role.id==='dir_proy')dirProyTotalUSD=rs;
     if(role.id==='calc')calcTotalUSD=rs;
@@ -2850,7 +2901,7 @@ function recalc(){
   // Descuento y Gastos y gestiones se calculan SOLO sobre el bruto de Dir. Proyecto + Calculista (totalDesc).
   // Los roles de honorario fijo (Dir. Obra, Administración de Obra, Constructor/Repr. Técnico, Informante
   // Técnico) no llevan descuento ni entran en la base de Gastos y gestiones — se suman tal cual (totalNoDesc).
-  var descAmt=totalDesc*desc,netoDC=totalDesc-descAmt;
+  var descAmt=totalDesc*desc,netoDC=totalDesc-descAmt-descExDC;
   var gastos=totalDesc*gast;
   var afterDesc=netoDC+totalNoDesc; // subtotal: neto Proy.+Calc. + honorarios fijos (sin gastos todavía)
   var ipcAmt=afterDesc*ipc;
@@ -2863,7 +2914,8 @@ function recalc(){
   // Base de la Planilla de Cuotas (forma de pago): Dir.Proyecto + Calculista (netos) + Gastos y gestiones
   // + Dibujante (neto, ya con su propio % Descuento proyecto aplicado más arriba). Dibujante NO entra
   // en Gastos y gestiones (eso sigue siendo exclusivo de Dir.Proyecto+Calculista) — solo en la cuota.
-  cuotasBaseGlobal=Math.round(netoDC+gastos+dibujanteTotalNetoGlobal);
+  // + parte de sup. existente (declarada + sin declarar, neta) de los demás roles (dic-2026).
+  cuotasBaseGlobal=Math.round(netoDC+gastos+dibujanteTotalNetoGlobal+cuotasExtra);
 
   // Summary
   var set=function(id,v){var e=document.getElementById(id);if(e)e.textContent=v;};
@@ -2871,8 +2923,10 @@ function recalc(){
   set('s-bruto','USD '+N(totalDesc+totalNoDesc));
   var rowD=document.getElementById('row-desc'),rowN=document.getElementById('row-subnd'),rowNe=document.getElementById('row-neto'),rowT=document.getElementById('row-tarjeta');
   if(rowD)rowD.style.display=descAmt>0?'':'none';
-  if(rowN)rowN.style.display=totalNoDesc>0&&descAmt>0?'':'none';
-  if(rowNe)rowNe.style.display=(descAmt>0||totalNoDesc>0)?'':'none';
+  var rowDx=document.getElementById('row-descex');if(rowDx)rowDx.style.display=descExDC>0?'':'none';
+  set('s-descex',descExDC>0?'− USD '+N(descExDC):'—');
+  if(rowN)rowN.style.display=totalNoDesc>0&&(descAmt>0||descExDC>0)?'':'none';
+  if(rowNe)rowNe.style.display=(descAmt>0||descExDC>0||totalNoDesc>0)?'':'none';
   if(rowT)rowT.style.display=comisionAmt>0?'':'none';
   set('s-desc',descAmt>0?'− USD '+N(descAmt):'—');
   var dl=document.getElementById('s-desc-lbl');if(dl)dl.textContent='Descuento ('+(desc*100).toFixed(0)+'%) s/Proy.+Calc.';
@@ -2895,7 +2949,7 @@ function recalc(){
   var formaPagoVal=document.getElementById('mot-forma-pago')?.value||'contado';
   var calcOn=S['calc']?.on;
   var dibOn=S['dibujante']?.on;
-  var mostrarCuotas=(dirOn||calcOn||dibOn)&&formaPagoVal!=='contado';
+  var mostrarCuotas=(dirOn||calcOn||dibOn||cuotasExtra>0)&&formaPagoVal!=='contado';
   var csec=document.getElementById('cuotas-section');if(csec)csec.style.display=mostrarCuotas?'':'none';
   if(mostrarCuotas)renderCuotas();
 }
@@ -2906,7 +2960,7 @@ var cuotas=[{id:1,nm:'Anticipo',pct:40},{id:2,nm:'Aprobaci\u00f3n de anteproyect
 function renderCuotas(){
   var base=cuotasBaseGlobal;
   var ci=document.getElementById('cuotas-info');
-  if(ci)ci.innerHTML='Base: <b>USD '+Math.round(base).toLocaleString()+'</b> = Dir. de Proyecto + Calculista (netos, con descuento si aplica) + Gastos y gestiones + Dibujante (neto, con su propio descuento si aplica). Modific\u00e1 nombre, % y cuotas.';
+  if(ci)ci.innerHTML='Base: <b>USD '+Math.round(base).toLocaleString()+'</b> = Dir. de Proyecto + Calculista (netos, con descuento si aplica) + Gastos y gestiones + Dibujante (neto, con su propio descuento si aplica) + parte de sup. existente declarada y sin declarar de los demás roles (neta). Modific\u00e1 nombre, % y cuotas.';
   var tbody=document.getElementById('cuotas-rows');if(!tbody)return;
   tbody.innerHTML=cuotas.map(function(c,i){
     return '<div class="cq-row">'
@@ -3094,6 +3148,8 @@ function motorGuardar(draft){
   var m2=getN('mot-m2',0),cu=getN('mot-cu',1200),cat=parseFloat(document.getElementById('mot-cat')?.value)||1.0;
   var calcUsdM2=getN('mot-calc-usdm2',9);
   var tc=getN('mot-tc',TC),desc=getN('mot-desc-pct',0)/100,gast=getN('mot-gast-pct',5)/100,ipc=getN('mot-ipc',0)/100;
+  var dDec=getN('mot-desc-dec-pct',0)/100,dSind=getN('mot-desc-sind-pct',0)/100;
+  var descExDC=0,cuotasExtra=0;
   var uso=gs('mot-uso'),descTrab=gs('mot-desc-trab'),excl=gs('mot-excl'),nota=gs('mot-nota');
   // Selectores propios de Conforme a Obra – Clientes y Dibujante (se guardan para que editarHon() los restaure)
   var coTramite=gs('mot-co-tramite')||'estandar',coComplejidad=gs('mot-co-complejidad')||'estandar',coUrgencia=gs('mot-co-urgencia')||'normal';
@@ -3131,6 +3187,7 @@ function motorGuardar(draft){
     // 'render' de precio fraccionario (ej. Dibujante, con m² × USD/m² con centavos) pueden acumular
     // hasta $1-2 de diferencia entre el total mostrado en vivo y el total guardado.
     var rawTotal=0;
+    var rsDec=0,rsSind=0; // parte del bruto (sin redondear) que sale de sup. existente declarada / sin declarar
     role.tareas.forEach(function(t){t.grupos.forEach(function(g){g.items.forEach(function(it){
       if(S[role.id].subs[it.id]){
         var iusd,rawUsd;
@@ -3160,6 +3217,7 @@ function motorGuardar(draft){
           items.push({id:it.id,nm:it.nm,inc:it.inc,pct:it.pct,usd:iusd,rawUsd:rawUsd,ajustePct:adjPct,tipo:'normal',baseSup:it.baseSup});
         }
         rawTotal+=rawUsd;
+        var shX=honSupShares(role.id,it,m2,m2dec,m2sind);rsDec+=rawUsd*shX[0];rsSind+=rawUsd*shX[1];
       }
     });});});
     if(!items.length)return;
@@ -3228,15 +3286,20 @@ function motorGuardar(draft){
     // rawTotal (el monto SIN redondear), igual que recalc() — NO sobre "rs" (que ya está redondeado
     // a entero más arriba para que las líneas del detalle cierren). Redondear primero y aplicar el
     // descuento después (doble redondeo) puede diferir en $1 del resultado de recalc().
-    var rsNeto=esDibujante?Math.round(rawTotal*(1-desc)):rs;
+    // Descuentos por superficie existente (dic-2026) — mismo criterio que recalc().
+    var descDecRol=Math.round(rsDec*dDec),descSindRol=Math.round(rsSind*dSind);
+    var descExRol=descDecRol+descSindRol;
+    var rsNeto=esDibujante?Math.round(rawTotal*(1-desc)-descExRol):role.descuentable?rs:Math.round(rawTotal-descExRol);
     // rawRoleTotal: monto del rol SIN redondear (con descuento de Dibujante ya aplicado si corresponde),
     // usado para totalDesc/totalNoDesc/dibujanteTotalNeto — igual que recalc(), que acumula estos
     // buckets en punto flotante y solo redondea UNA VEZ al final (en s-tot / hon.usd). Si en cambio
     // acumuláramos rsNeto (ya redondeado a entero por rol), el redondeo temprano de cada rol puede
     // desviar el TOTAL FINAL en $1 respecto de lo que se vio en vivo antes de guardar — el mismo tipo
     // de doble redondeo corregido más arriba, pero a nivel de la suma de todos los roles.
-    var rawRoleTotal=esDibujante?rawTotal*(1-desc):rawTotal;
-    if(role.descuentable)totalDesc+=rawRoleTotal;else totalNoDesc+=rawRoleTotal;
+    var rawRoleTotal=esDibujante?rawTotal*(1-desc)-descExRol:role.descuentable?rawTotal:rawTotal-descExRol;
+    if(descExRol>0&&!role.descuentable)rawRoleTotal=rsNeto; // mismo redondeo que recalc()
+    if(role.descuentable){totalDesc+=rawRoleTotal;descExDC+=descExRol;}else totalNoDesc+=rawRoleTotal;
+    if(!role.descuentable&&!esDibujante)cuotasExtra+=(rsDec+rsSind)-descExRol;
     if(esDibujante)dibujanteTotalNeto=rawRoleTotal;
     // descuentable aquí es el flag de AGRUPACIÓN contable (bucket Proy.+Calc.) que luego usa
     // honCalcTotales() para separar descRoles/fixedRoles y reconstruir netoDC — debe ser
@@ -3247,21 +3310,25 @@ function motorGuardar(draft){
     // descAplicada: SOLO para el label visual "Con descuento"/"Sin descuento" en el detalle/PDF —
     // igual criterio que descAplicaBadge en recalc(). No confundir con "descuentable" (flag contable
     // de arriba, que agrupa Proy.+Calc. y NUNCA debe incluir a Dibujante).
-    var descAplicada=role.descuentable||(esDibujante&&desc>0);
+    var descAplicada=role.descuentable||(esDibujante&&desc>0)||descExRol>0;
     // Desglose "monto real (bruto) / descuento / neto" persistido por rol — mismo criterio que en
     // recalc() (ver comentario ahí): puramente informativo para el detalle/PDF, no reemplaza "total"
     // (que sigue siendo la base real usada por totalDesc/totalNoDesc/cuotasBase, sin cambios). Para
     // Dibujante coincide exacto con rs-rsNeto (ya calculado); para Dir.Proyecto/Calculista es la
     // porción proporcional del descuento global que le corresponde a ESE rol (matemáticamente
     // consistente: la suma de estas porciones es igual al descuento total sobre totalDesc).
-    var descAmtRol=descAplicada&&desc>0?(esDibujante?(rs-rsNeto):Math.round(rs*desc)):0;
-    var detEntry={rol:role.nm,catdf:esCalc?null:role.catdf,descuentable:role.descuentable,descAplicada:descAplicada,items:items,total:rsNeto,tipoCalculo:role.tipoCalculo,bruto:rs,descAmtRol:descAmtRol,netoRolDisp:rs-descAmtRol};
+    var descAmtRol=(role.descuentable||esDibujante)&&desc>0?(esDibujante?(rs-Math.round(rawTotal*(1-desc))):Math.round(rs*desc)):0;
+    // Roles fuera de Proy.+Calc.: la última línea de descuento absorbe el redondeo para cerrar contra el neto.
+    if(descExRol>0&&!role.descuentable){descSindRol=rs-descAmtRol-descDecRol-rsNeto;if(descSindRol<0){descDecRol+=descSindRol;descSindRol=0;}}
+    var detEntry={rol:role.nm,catdf:esCalc?null:role.catdf,descuentable:role.descuentable,descAplicada:descAplicada,items:items,total:rsNeto,tipoCalculo:role.tipoCalculo,bruto:rs,descAmtRol:descAmtRol,
+      descDecRol:descDecRol,descSindRol:descSindRol,brutoDecRol:Math.round(rsDec),brutoSindRol:Math.round(rsSind),
+      netoRolDisp:rs-descAmtRol-descDecRol-descSindRol};
     if(esCalc){detEntry.usdm2=calcUsdM2;detEntry.m2calc=m2total;}
     if(esConfObra){var _coCfg=coTarifaCfg();detEntry.tramiteNm=_coCfg.tramiteNm;detEntry.honorarioMinimo=_coCfg.honorarioMinimo;detEntry.m2calc=m2total;}
     detalle.push(detEntry);
   });
   // Descuento y Gastos y gestiones: SOLO sobre el bruto de Dir. Proyecto + Calculista (totalDesc).
-  var descAmt=totalDesc*desc,netoDC=totalDesc-descAmt;
+  var descAmt=totalDesc*desc,netoDC=totalDesc-descAmt-descExDC;
   var gastos=totalDesc*gast;
   var after=netoDC+totalNoDesc;
   var ipcAmt=after*ipc;
@@ -3274,12 +3341,13 @@ function motorGuardar(draft){
   var comisionAmt=Math.round(comisionAmtRaw);
   // Base de la Planilla de Cuotas: Dir.Proyecto + Calculista (netos) + Gastos y gestiones + Dibujante
   // (neto, con su propio descuento ya aplicado). Dibujante no entra en Gastos y gestiones.
-  var cuotasBase=Math.round(netoDC+gastos+dibujanteTotalNeto);
+  // + parte de sup. existente (neta) de los demás roles — financiación sobre lo existente (dic-2026).
+  var cuotasBase=Math.round(netoDC+gastos+dibujanteTotalNeto+cuotasExtra);
   var hon={
     id:editandoId||Date.now(),
     code:editandoId?(HON_DATA.find(function(h){return h.id===editandoId;})?.code||honProximoCodigo()):honProximoCodigo(),
     rev:'R01',roles:activeRoles.join(' + '),uso,tipo,m2,m2dec,m2sind,cu,cat,tc,calcUsdM2,
-    descPct:desc*100,gastPct:gast*100,ipc:ipc*100,ajusteGlobalPct:getGlobalAdjPct(),
+    descPct:desc*100,gastPct:gast*100,descDecPct:dDec*100,descSindPct:dSind*100,descExDC:Math.round(descExDC),cuotasExtra:Math.round(cuotasExtra),ipc:ipc*100,ajusteGlobalPct:getGlobalAdjPct(),
     cliente:cli?cli.ap+', '+cli.nm:'—',cliId,
     usd:Math.round(fin),ars:Math.round(fin*tc),
     subtotalDesc:Math.round(totalDesc),subtotalNoDesc:Math.round(totalNoDesc),
@@ -3319,7 +3387,7 @@ if(typeof renderAgendaPlazos==='function')renderAgendaPlazos();
   // Restaurar datos en el formulario
   var sv=function(elId,v){var el=document.getElementById(elId);if(el&&v!==undefined&&v!==null)el.value=v;};
   sv('mot-uso',hon.uso);sv('mot-tipo',hon.tipo);sv('mot-m2',hon.m2);sv('mot-m2-dec',hon.m2dec||0);sv('mot-m2-sind',hon.m2sind||0);sv('mot-cu',hon.cu);
-  sv('mot-tc',hon.tc);sv('mot-desc-pct',hon.descPct||0);sv('mot-gast-pct',hon.gastPct||5);sv('mot-calc-usdm2',hon.calcUsdM2||9);
+  sv('mot-tc',hon.tc);sv('mot-desc-pct',hon.descPct||0);sv('mot-desc-dec-pct',hon.descDecPct||0);sv('mot-desc-sind-pct',hon.descSindPct||0);sv('mot-gast-pct',hon.gastPct||5);sv('mot-calc-usdm2',hon.calcUsdM2||9);
   sv('mot-ipc',hon.ipc||0);sv('mot-ajuste-global',hon.ajusteGlobalPct||100);sv('mot-sec',hon.catSec);sv('mot-mzo',hon.catMzo);
   sv('mot-parc',hon.catParc);sv('mot-uf',hon.catUF);sv('mot-dom',hon.catDom);
   sv('mot-desc-trab',hon.descTrab);sv('mot-excl',hon.excl);sv('mot-nota',hon.nota);
@@ -3433,7 +3501,8 @@ function honCalcTotales(h){
   var fixedRoles=det.filter(function(r){return !r.descuentable;});
   var brutoDC=descRoles.reduce(function(a,r){return a+r.total;},0);
   var descAmt=h.descAmt||0;
-  var netoDC=brutoDC-descAmt;
+  var descExDC=h.descExDC||0;
+  var netoDC=brutoDC-descAmt-descExDC;
   var gastosAmt=h.gastos||0;
   var fixedTotal=fixedRoles.reduce(function(a,r){return a+r.total;},0);
   var comisionAmt=h.comisionAmt||0;
@@ -3442,7 +3511,7 @@ function honCalcTotales(h){
   var cuotasBase=h.cuotasBase!=null?h.cuotasBase:Math.round(netoDC+gastosAmt);
   return {descRoles:descRoles,fixedRoles:fixedRoles,brutoDC:brutoDC,descAmt:descAmt,netoDC:netoDC,
     gastosAmt:gastosAmt,fixedTotal:fixedTotal,ipcAmt:ipcAmt,
-    comisionAmt:comisionAmt,total:total,cuotasBase:cuotasBase,descPct:h.descPct||0,gastPct:h.gastPct!=null?h.gastPct:5};
+    comisionAmt:comisionAmt,total:total,cuotasBase:cuotasBase,descPct:h.descPct||0,descExDC:descExDC,gastPct:h.gastPct!=null?h.gastPct:5};
 }
 function openHonDetail(id){
   id=isNaN(id)?id:Number(id);
@@ -3474,9 +3543,11 @@ function openHonDetail(id){
           +incCol
           +'<span style="text-align:right;color:var(--bt);font-weight:700">USD '+N(it.usd)+'</span></div>';
       }).join('')
-      +(rol.descAmtRol>0?
+      +((rol.descAmtRol>0||rol.descDecRol>0||rol.descSindRol>0)?
         ('<div style="text-align:right;font-size:11px;color:var(--tx3);padding:5px 0 0">Monto real (bruto) '+rol.rol+': USD '+N(rol.bruto)+'</div>'
-        +'<div style="text-align:right;font-size:11px;color:var(--rt)">Descuento ('+(h.descPct||0)+'%): − USD '+N(rol.descAmtRol)+'</div>'
+        +(rol.descAmtRol>0?'<div style="text-align:right;font-size:11px;color:var(--rt)">Descuento ('+(h.descPct||0)+'%): − USD '+N(rol.descAmtRol)+'</div>':'')
+        +(rol.descDecRol>0?'<div style="text-align:right;font-size:11px;color:var(--rt)">Desc. sup. existente declarada ('+(h.descDecPct||0)+'% s/USD '+N(rol.brutoDecRol)+'): − USD '+N(rol.descDecRol)+'</div>':'')
+        +(rol.descSindRol>0?'<div style="text-align:right;font-size:11px;color:var(--rt)">Desc. sup. existente sin declarar ('+(h.descSindPct||0)+'% s/USD '+N(rol.brutoSindRol)+'): − USD '+N(rol.descSindRol)+'</div>':'')
         +'<div style="text-align:right;font-size:12px;color:var(--tx2);padding:2px 0 0">Subtotal '+rol.rol+' (neto): <b style="color:var(--bt)">USD '+N(rol.netoRolDisp)+'</b></div>')
         :('<div style="text-align:right;font-size:12px;color:var(--tx2);padding:5px 0 0">Subtotal '+rol.rol+': <b style="color:var(--bt)">USD '+N(rol.total)+'</b></div>'))
       +'</div>';
@@ -3494,7 +3565,7 @@ function openHonDetail(id){
   if(h.cuotas&&h.cuotas.length&&tots.cuotasBase>0&&h.formaPago!=='contado'){
     var _acDet=0;
     cuotasHtml='<div style="margin-top:14px;background:rgba(96,165,250,.05);border:1px solid rgba(96,165,250,.2);border-radius:8px;padding:14px">'
-      +'<div style="font-size:10px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--bt);margin-bottom:8px">Planilla de Cuotas \u2014 Dir. Proyecto + Calculista + Dibujante \u2014 Base USD '+N(tots.cuotasBase)+'</div>'
+      +'<div style="font-size:10px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--bt);margin-bottom:8px">Planilla de Cuotas \u2014 Dir. Proyecto + Calculista + Dibujante'+(h.cuotasExtra>0?' + sup. existente':'')+' \u2014 Base USD '+N(tots.cuotasBase)+'</div>'
       +h.cuotas.map(function(c,i){
         var _m=(i===h.cuotas.length-1)?Math.round(tots.cuotasBase-_acDet):Math.round(tots.cuotasBase*(c.pct/100));
         _acDet+=_m;
@@ -3538,6 +3609,7 @@ function openHonDetail(id){
     +tots.descRoles.map(function(r){return '<div class="trow"><span class="tl">'+r.rol.toUpperCase()+'</span><span class="tv">USD '+N(r.total)+'</span></div>';}).join('')
     +(tots.descRoles.length>1?'<div class="trow" style="border-top:1px solid var(--br);padding-top:6px;margin-top:2px"><span class="tl" style="font-weight:600">TOTAL BRUTO PROYECTO Y CALCULISTA</span><span class="tv">USD '+N(tots.brutoDC)+'</span></div>':'')
     +(tots.descAmt>0?'<div class="trow"><span class="tl" style="color:var(--rt)">Descuento ('+tots.descPct+'%)</span><span class="tv" style="color:var(--rt)">\u2212 USD '+N(tots.descAmt)+'</span></div>':'')
+    +(tots.descExDC>0?'<div class="trow"><span class="tl" style="color:var(--rt)">Descuento sup. existente</span><span class="tv" style="color:var(--rt)">\u2212 USD '+N(tots.descExDC)+'</span></div>':'')
     +(tots.descRoles.length?'<div class="trow" style="font-weight:600"><span class="tl">TOTAL NETO PROYECTO Y CALCULISTA</span><span class="tv">USD '+N(tots.netoDC)+'</span></div>':'')
     +(tots.descRoles.length?'<div class="trow"><span class="tl">Gastos y gestiones ('+tots.gastPct.toFixed(1)+'% s/bruto Proy.+Calc.)</span><span class="tv">USD '+N(tots.gastosAmt)+'</span></div>':'')
     +tots.fixedRoles.map(function(r){return '<div class="trow"><span class="tl">'+r.rol.toUpperCase()+'</span><span class="tv">USD '+N(r.total)+'</span></div>';}).join('')
@@ -3821,9 +3893,11 @@ function generarPDF(id){
       d+='<tr><td>'+it.nm+'</td><td class="c">'+it.inc+'%</td><td class="r">USD '+N(it.usd)+'</td></tr>';
     });
     d+='</tbody></table>';
-    if(rol.descAmtRol>0){
+    if(rol.descAmtRol>0||rol.descDecRol>0||rol.descSindRol>0){
       d+='<div class="rol-sub"><div style="color:#666">Monto real (bruto) '+rol.rol+': USD '+N(rol.bruto)+'</div>'
-        +'<div style="color:#b91c1c">Descuento ('+(h.descPct||0)+'%): − USD '+N(rol.descAmtRol)+'</div>'
+        +(rol.descAmtRol>0?'<div style="color:#b91c1c">Descuento ('+(h.descPct||0)+'%): − USD '+N(rol.descAmtRol)+'</div>':'')
+        +(rol.descDecRol>0?'<div style="color:#b91c1c">Desc. sup. existente declarada ('+(h.descDecPct||0)+'% s/USD '+N(rol.brutoDecRol)+'): − USD '+N(rol.descDecRol)+'</div>':'')
+        +(rol.descSindRol>0?'<div style="color:#b91c1c">Desc. sup. existente sin declarar ('+(h.descSindPct||0)+'% s/USD '+N(rol.brutoSindRol)+'): − USD '+N(rol.descSindRol)+'</div>':'')
         +'<div>Subtotal '+rol.rol+' (neto): <b>USD '+N(rol.netoRolDisp)+'</b></div></div>';
     }else{
       d+='<div class="rol-sub">Subtotal '+rol.rol+': &nbsp;<b>USD '+N(rol.total)+'</b></div>';
@@ -3837,6 +3911,7 @@ function generarPDF(id){
   tots.descRoles.forEach(function(r){d+='<div class="tot-row"><span>'+r.rol.toUpperCase()+'</span><span>USD '+N(r.total)+'</span></div>';});
   if(tots.descRoles.length>1) d+='<div class="tot-row" style="font-weight:600;border-top:1px solid #ddd;padding-top:4pt"><span>TOTAL BRUTO PROYECTO Y CALCULISTA</span><span>USD '+N(tots.brutoDC)+'</span></div>';
   if(tots.descAmt>0) d+='<div class="tot-row disc"><span>Descuento ('+tots.descPct+'%)</span><span>\u2212 USD '+N(tots.descAmt)+'</span></div>';
+  if(tots.descExDC>0) d+='<div class="tot-row disc"><span>Descuento sup. existente</span><span>\u2212 USD '+N(tots.descExDC)+'</span></div>';
   if(tots.descRoles.length) d+='<div class="tot-row" style="font-weight:600"><span>TOTAL NETO PROYECTO Y CALCULISTA</span><span>USD '+N(tots.netoDC)+'</span></div>';
   if(tots.descRoles.length) d+='<div class="tot-row"><span>Gastos y gestiones ('+tots.gastPct.toFixed(1)+'% s/bruto Proy.+Calc.)</span><span>USD '+N(tots.gastosAmt)+'</span></div>';
   tots.fixedRoles.forEach(function(r){d+='<div class="tot-row"><span>'+r.rol.toUpperCase()+'</span><span>USD '+N(r.total)+'</span></div>';});
@@ -3849,9 +3924,9 @@ function generarPDF(id){
 
   /* SECTION E — PLANILLA DE CUOTAS */
   if(h.cuotas&&h.cuotas.length&&tots.cuotasBase>0&&h.formaPago!=='contado'){
-    d+='<div class="sec"><div class="sec-head">E.&nbsp; Planilla de Cuotas \u2014 Direcci\u00f3n de Proyecto + Calculista + Dibujante</div>';
+    d+='<div class="sec"><div class="sec-head">E.&nbsp; Planilla de Cuotas \u2014 Direcci\u00f3n de Proyecto + Calculista + Dibujante'+(h.cuotasExtra>0?' + sup. existente':'')+'</div>';
     d+='<table class="sec-tbl"><tr>';
-    d+='<td class="sec-desc">Esquema de pagos sobre los honorarios de Direcci\u00f3n de Proyecto + Calculista (netos) m\u00e1s Gastos y gestiones, m\u00e1s Dibujante (neto). Base: <b>USD '+N(tots.cuotasBase)+'</b>.</td>';
+    d+='<td class="sec-desc">Esquema de pagos sobre los honorarios de Direcci\u00f3n de Proyecto + Calculista (netos) m\u00e1s Gastos y gestiones, m\u00e1s Dibujante (neto)'+(h.cuotasExtra>0?', m\u00e1s la parte de los dem\u00e1s roles que corresponde a la superficie existente declarada y sin declarar (neta, USD '+N(h.cuotasExtra)+')':'')+'. Base: <b>USD '+N(tots.cuotasBase)+'</b>.</td>';
     d+='<td class="sec-cont">';
     d+='<table class="cq-tbl"><thead><tr><th>#</th><th>Concepto</th><th class="r">%</th><th class="r">USD</th></tr></thead><tbody>';
     var _acPDF=0;
