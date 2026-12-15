@@ -5337,7 +5337,10 @@ function setupAuthListener(){
         var nb=document.getElementById('nb-admin');if(nb)nb.style.display='';
         var badge=document.querySelector('.tag');
         if(badge){badge.textContent='ADMIN';badge.style.background='var(--rt)';badge.style.color='#fff';}
-        if(_db)_db.collection('users').doc(user.uid).set({isAdmin:true,plan:'admin',planStatus:'active',email:user.email,nombre:user.displayName||''},{merge:true});
+        // dic-2026: el nombre de la cuenta de Google va en "nombreCuenta". Antes se escribía en "nombre",
+        // que es el mismo campo donde se guarda EMPRESA.nombre (Nombre del estudio o empresa), y en cada
+        // inicio de sesión pisaba el nombre del estudio con "Diego Rojas".
+        if(_db)_db.collection('users').doc(user.uid).set({isAdmin:true,plan:'admin',planStatus:'active',email:user.email,nombreCuenta:user.displayName||''},{merge:true});
       }
       // Update nav avatar
       var av=document.querySelector('.av');
