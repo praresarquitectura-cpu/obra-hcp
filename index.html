@@ -490,7 +490,7 @@ input,select,textarea,button{font-family:var(--font)}
 <section id="s-honorarios" class="scr">
   <div style="display:flex;justify-content:space-between;align-items:flex-start">
     <div><div class="pgt">Presupuestos de Honorarios</div><div class="pgs">Clic para detalle · Editar borradores · PDF · Archivar · Eliminar</div></div>
-    <button class="btn btn-r" onclick="goTo('motor')">+ Nuevo</button>
+    <button class="btn btn-r" onclick="motorNuevo()">+ Nuevo</button>
   </div>
   <div class="tb" style="margin-top:16px">
     <input class="si" type="text" placeholder="Buscar…" oninput="filtHon(this.value)">
@@ -766,7 +766,8 @@ input,select,textarea,button{font-family:var(--font)}
 <!-- ===== MÓDULO INSPECCIÓN — FIN ===== -->
 <section id="s-motor" class="scr">
   <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:20px">
-    <div><div class="pgt">Motor de Honorarios</div><div class="pgs">6 roles · Renders · CATDF/CPT · Cotización BNA · Cuotas · PDF</div></div>
+    <div><div class="pgt">Motor de Honorarios</div><div class="pgs">6 roles · Renders · CATDF/CPT · Cotización BNA · Cuotas · PDF</div>
+      <div id="mot-edit-banner" style="display:none;margin-top:8px;font-size:11px;padding:6px 10px;border-radius:6px;background:rgba(96,165,250,.08);border:1px solid rgba(96,165,250,.3);color:var(--bt)"></div></div>
     <div style="display:flex;gap:8px">
       <button class="btn" onclick="motorLimpiar()">Limpiar</button>
       <button class="btn btn-r" onclick="motorGuardar(false)">Guardar / PDF</button>
@@ -3214,9 +3215,28 @@ function motorLimpiar(){
   ROLES.forEach(function(r){S[r.id]={on:false,open:false,tasks:{},subs:{},adj:{}};});
   cuotas=[{id:1,nm:'Anticipo',pct:40},{id:2,nm:'Aprobaci\u00f3n anteproyecto',pct:20},{id:3,nm:'Plano municipal',pct:20},{id:4,nm:'Estructura',pct:10},{id:5,nm:'Doc. ejecutiva',pct:10}];
   LEYENDAS_SEL={};
-  editandoId=null;
+  editandoId=null;updEditBanner();
   var agEl=document.getElementById('mot-ajuste-global');if(agEl)agEl.value=100;
   buildRoles();buildLeyendasUI();toast('Motor limpiado');
+}
+/* dic-2026 (pedido de Diego): antes, después de guardar se "soltaba" el presupuesto (editandoId=null) y
+   cada nuevo Guardar con algún cambio creaba otra copia (HON-0023, 0024, 0025… del mismo cliente).
+   Ahora el Motor queda atado al presupuesto guardado/editado y cada Guardar lo actualiza. Se empieza
+   uno nuevo solo con "+ Nuevo", "Limpiar" o "Empezar uno nuevo" del aviso. */
+function updEditBanner(){
+  var b=document.getElementById('mot-edit-banner');if(!b)return;
+  var h=editandoId!=null?HON_DATA.find(function(x){return x.id==editandoId;}):null;
+  if(!h){if(editandoId!=null)editandoId=null;b.style.display='none';b.innerHTML='';return;}
+  b.style.display='';
+  b.innerHTML='\u270e Editando <b>'+(h.code||'')+'</b>'+(h.cliente&&h.cliente!=='\u2014'?' \u00b7 '+h.cliente:'')
+    +' \u2014 al guardar se actualiza este mismo presupuesto. '
+    +'<a href="#" onclick="motorNuevo(true);return false" style="color:var(--bt);text-decoration:underline;margin-left:4px">Empezar uno nuevo</a>';
+}
+// Pasa el Motor a "presupuesto nuevo": el próximo Guardar crea uno nuevo (conserva lo cargado en el formulario).
+function motorNuevo(soloSoltar){
+  editandoId=null;updEditBanner();
+  if(!soloSoltar)goTo('motor');
+  toast('Nuevo presupuesto: al guardar se crea uno nuevo');
 }
 /* ── NUMERACIÓN DE PRESUPUESTOS DE HONORARIOS ────────────────────────────
    Agregado 2026-10-15 a pedido de Diego: el código de cada presupuesto
@@ -3508,8 +3528,9 @@ function motorGuardar(draft){
   if(editandoId){
     var idx=HON_DATA.findIndex(function(h){return h.id===editandoId;});
     if(idx>=0)HON_DATA[idx]=hon;else HON_DATA.unshift(hon);
-    editandoId=null;
   }else{HON_DATA.unshift(hon);}
+  editandoId=hon.id; // queda atado a este presupuesto: el próximo Guardar lo actualiza, no crea otra copia
+  updEditBanner();
   guardarTodo();renderHon(HON_DATA);
 if(typeof renderAgendaPlazos==='function')renderAgendaPlazos();updateDashboard();
   toast(draft?'Borrador guardado':hon.code+' guardado \u2014 USD '+Math.round(fin).toLocaleString());
@@ -3525,7 +3546,7 @@ function editarHon(id){
 if(typeof renderAgendaPlazos==='function')renderAgendaPlazos();
     toast('✏ Editando — estado revertido a Borrador');
   }
-  editandoId=id;
+  editandoId=id;updEditBanner();
   // Restaurar datos en el formulario
   var sv=function(elId,v){var el=document.getElementById(elId);if(el&&v!==undefined&&v!==null)el.value=v;};
   sv('mot-uso',hon.uso);sv('mot-tipo',hon.tipo);sv('mot-m2',hon.m2);sv('mot-m2-dec',hon.m2dec||0);sv('mot-m2-sind',hon.m2sind||0);sv('mot-cu',hon.cu);
